@@ -1,0 +1,4 @@
+# Downloaded upstream sources and all build products.
+sources/
+out/
+.DS_Store
