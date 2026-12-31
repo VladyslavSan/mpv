@@ -182,7 +182,7 @@ use_win_env() {
     prefix="$(get_prefix)"
     mkdir -p "${prefix}/include" "${prefix}/lib/pkgconfig"
 
-    export PATH="${TOOLCHAIN_DIR}/bin:/usr/local/bin:/usr/bin:/bin"
+    export PATH="${TOOLCHAIN_DIR}/bin:${HOME}/.local/bin:/usr/local/bin:/usr/bin:/bin"
     export CC="${WIN_TARGET}-clang"
     export CXX="${WIN_TARGET}-clang++"
     export AR="${WIN_TARGET}-ar"
