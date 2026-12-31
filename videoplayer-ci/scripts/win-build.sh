@@ -283,6 +283,7 @@ build_mpv() {
         -Dbuild-date=false
         -Dmanpage-build=disabled -Dhtml-build=disabled -Dpdf-build=disabled
         -Dd3d11=enabled -Dd3d-hwaccel=enabled -Dd3d9-hwaccel=enabled
+        -Dgl=disabled
         -Dshaderc=enabled -Dspirv-cross=enabled -Dlcms2=enabled
         -Dwasapi=enabled -Dwin32-threads=enabled
         -Dlua=luajit -Djpeg=enabled -Duchardet=enabled -Diconv=enabled -Dzlib=enabled
