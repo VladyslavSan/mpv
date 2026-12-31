@@ -1,7 +1,7 @@
 # videoplayer-ci
 
 This folder is not part of mpv. It lives in a fork of [mpv](https://github.com/mpv-player/mpv)
-whose `videoplayer/*` branches add builds of **libmpv for macOS** (universal: arm64 and x86_64)
+whose `videoplayer/*` branches add builds of **libmpv for macOS** (arm64 / Apple Silicon)
 and **libmpv for Windows** (x86_64, cross-compiled statically with `llvm-mingw`)
 for the [VideoPlayer](https://github.com/VladyslavSan/VideoPlayer) app.
 
@@ -25,8 +25,8 @@ A release has eight files:
 
 | File | What it is |
 |---|---|
-| `libmpv-<tag>-macos-universal.tar.gz` | One top folder with the dylibs (real files, no symlinks), `licenses/` and `BUILDINFO` |
-| `libmpv-<tag>-macos-universal.tar.gz.sha256` | Its SHA-256 |
+| `libmpv-<tag>-macos-arm64.tar.gz` | One top folder with the arm64 dylibs (real files, no symlinks), `licenses/` and `BUILDINFO` |
+| `libmpv-<tag>-macos-arm64.tar.gz.sha256` | Its SHA-256 |
 | `libmpv-<tag>-windows-x86_64.zip` | `libmpv-2.dll`, `LICENSE.LGPL`, `licenses/` and `BUILDINFO` at top level |
 | `libmpv-<tag>-windows-x86_64.zip.sha256` | Its SHA-256 |
 | `BUILDINFO` / `BUILDINFO-windows-x86_64` | Versions, SHA-256 of each binary, configure lines and build gates |

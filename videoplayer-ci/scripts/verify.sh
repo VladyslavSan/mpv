@@ -40,7 +40,7 @@ if [ -f "$1" ]; then
     listing="$(tar -tzf "${archive}")" || die "cannot read ${archive}"
     tops="$(echo "${listing}" | cut -d/ -f1 | sort -u)"
     [ "$(echo "${tops}" | wc -l | tr -d ' ')" = 1 ] || shape_bad "not exactly one top folder: $(echo "${tops}" | tr '\n' ' ')"
-    case "${tops}" in libmpv-*-macos-universal) ;; *) shape_bad "top folder '${tops}' is not libmpv-<tag>-macos-universal" ;; esac
+    case "${tops}" in libmpv-*-macos-arm64|libmpv-*-macos-universal) ;; *) shape_bad "top folder '${tops}' is not libmpv-<tag>-macos-arm64" ;; esac
     grep -q -E '(^|/)\._' <<<"${listing}" && shape_bad "has AppleDouble (._*) entries"
     grep -q -E '(^/|(^|/)\.\.(/|$))' <<<"${listing}" && shape_bad "has an absolute or .. path"
     grep -q -E '\.DS_Store' <<<"${listing}" && shape_bad "has .DS_Store"

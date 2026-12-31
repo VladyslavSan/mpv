@@ -1,16 +1,14 @@
 #!/bin/bash
-# Make the release files from the two relocated architectures.
+# Make the macOS arm64 release files from out/stage/arm64.
 #
 #   scripts/package.sh [tag]          tag defaults to vp-v<mpv version>-0-local
 #
-# Needs out/stage/arm64 and out/stage/x86_64 (scripts/relocate.sh). Writes
-#   out/universal/                     the dylibs (lipo), licenses/ and BUILDINFO
-#   out/dist/libmpv-<tag>-macos-universal.tar.gz        one top folder, real files only
-#   out/dist/libmpv-<tag>-macos-universal.tar.gz.sha256
+# Needs out/stage/arm64 (scripts/relocate.sh arm64). Writes:
+#   out/arm64/                              the dylibs, licenses/ and BUILDINFO
+#   out/dist/libmpv-<tag>-macos-arm64.tar.gz        one top folder, real files only
+#   out/dist/libmpv-<tag>-macos-arm64.tar.gz.sha256
 #   out/dist/BUILDINFO
-#   out/dist/sources-<tag>.tar.gz      the corresponding source
-# SOURCE_DATE_EPOCH, when set, fixes the file times, so the same input gives the
-# same archive. The mpv source (the repository, or MPV_SRC) goes into the sources.
+#   out/dist/sources-<tag>.tar.gz           the corresponding source
 set -euo pipefail
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/common.sh"
@@ -20,32 +18,23 @@ case "${tag}" in
     vp-v[0-9]*) ;;
     *) die "tag must look like vp-v0.42.0-1, got: ${tag}" ;;
 esac
-top="libmpv-${tag}-macos-universal"
-uni="${OUT_DIR}/universal"
+top="libmpv-${tag}-macos-arm64"
+pkg="${OUT_DIR}/arm64"
 dist="${OUT_DIR}/dist"
 epoch="${SOURCE_DATE_EPOCH:-$(date +%s)}"
 stamp="$(TZ=UTC date -r "${epoch}" +%Y%m%d%H%M.%S)"
 
-for a in arm64 x86_64; do
-    [ -f "${OUT_DIR}/stage/${a}/libmpv.dylib" ] || die "out/stage/${a} is missing; run scripts/build.sh ${a} and scripts/relocate.sh ${a}"
+[ -f "${OUT_DIR}/stage/arm64/libmpv.dylib" ] || die "out/stage/arm64 is missing; run scripts/build.sh arm64 and scripts/relocate.sh arm64"
+
+names="$(cd "${OUT_DIR}/stage/arm64" && ls *.dylib)"
+
+rm -rf "${pkg}" "${dist}"
+mkdir -p "${pkg}" "${dist}"
+for n in ${names}; do
+    cp "${OUT_DIR}/stage/arm64/${n}" "${pkg}/${n}"
+    codesign --force --sign - "${pkg}/${n}" 2>/dev/null
 done
 
-# --- lipo ---------------------------------------------------------------------
-names_a="$(cd "${OUT_DIR}/stage/arm64" && ls *.dylib)"
-names_x="$(cd "${OUT_DIR}/stage/x86_64" && ls *.dylib)"
-[ "${names_a}" = "${names_x}" ] || die "the two architectures do not hold the same libraries"
-
-rm -rf "${uni}" "${dist}"
-mkdir -p "${uni}" "${dist}"
-for n in ${names_a}; do
-    lipo -create -output "${uni}/${n}" "${OUT_DIR}/stage/arm64/${n}" "${OUT_DIR}/stage/x86_64/${n}"
-    # After lipo, and after every install_name_tool edit: arm64 refuses to load
-    # a file whose signature is invalid.
-    codesign --force --sign - "${uni}/${n}" 2>/dev/null
-done
-
-# --- licences -----------------------------------------------------------------
-# <dep>: files in its source, relative to the source root.
 license_files() {
     case "$1" in
         mpv)           echo "Copyright LICENSE.LGPL" ;;
@@ -65,7 +54,7 @@ license_files() {
 
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
-mkdir -p "${uni}/licenses"
+mkdir -p "${pkg}/licenses"
 for dep in ${DEPS}; do
     srcdir="${work}/${dep}"
     mkdir -p "${srcdir}"
@@ -79,14 +68,13 @@ for dep in ${DEPS}; do
         fetch_dep "${dep}" >/dev/null
         tar -xf "${SOURCES_DIR}/$(dep_var "${dep}" FILE)" -C "${srcdir}" --strip-components=1
     fi
-    mkdir -p "${uni}/licenses/${dep}"
+    mkdir -p "${pkg}/licenses/${dep}"
     for f in $(license_files "${dep}"); do
         [ -f "${srcdir}/${f}" ] || die "${dep}: licence file ${f} not found in its source"
-        cp "${srcdir}/${f}" "${uni}/licenses/${dep}/$(basename "${f}")"
+        cp "${srcdir}/${f}" "${pkg}/licenses/${dep}/$(basename "${f}")"
     done
 done
 
-# --- BUILDINFO ----------------------------------------------------------------
 ensure_mpv_headers
 api="$(sed -n 's/^#define MPV_CLIENT_API_VERSION *MPV_MAKE_VERSION(\([0-9]*\), *\([0-9]*\)).*/\1 \2/p' \
         "${EXTRACT_DIR}/mpv/include/mpv/client.h")"
@@ -95,7 +83,7 @@ api_major="${api% *}"
 api_minor="${api#* }"
 
 {
-    echo "libmpv for macOS ${tag} (videoplayer-ci)"
+    echo "libmpv for macOS arm64 ${tag} (videoplayer-ci)"
     echo "built: $(TZ=UTC date -r "${epoch}" '+%Y-%m-%d %H:%M:%S UTC')"
     echo "licence of the binaries: LGPL-2.1-or-later"
     echo "mpv_client_api_version: ${api_major}.${api_minor} ($(( (api_major << 16) | api_minor )))"
@@ -115,35 +103,26 @@ api_minor="${api#* }"
         fi
     done
     echo
-    echo "files (SHA-256 of each universal dylib):"
-    ( cd "${uni}" && shasum -a 256 *.dylib | sed 's/^/  /' )
-    for a in arm64 x86_64; do
-        echo
-        echo "---- ${a} ----"
-        cat "${OUT_DIR}/stage/${a}/BUILDINFO"
-    done
-} > "${uni}/BUILDINFO"
+    echo "files (SHA-256 of each arm64 dylib):"
+    ( cd "${pkg}" && shasum -a 256 *.dylib | sed 's/^/  /' )
+    echo
+    echo "---- arm64 ----"
+    cat "${OUT_DIR}/stage/arm64/BUILDINFO"
+} > "${pkg}/BUILDINFO"
 
-# --- archive ------------------------------------------------------------------
-# Sorted entries, fixed owner and times, no AppleDouble files: a "._libmpv.dylib"
-# in the archive would be unpacked as a dylib of its own.
-find "${uni}" -exec touch -h -t "${stamp}" {} +
-( cd "${OUT_DIR}" && find universal | LC_ALL=C sort > "${work}/list" )
+find "${pkg}" -exec touch -h -t "${stamp}" {} +
+( cd "${OUT_DIR}" && find arm64 | LC_ALL=C sort > "${work}/list" )
 archive="${dist}/${top}.tar.gz"
-( cd "${OUT_DIR}" && COPYFILE_DISABLE=1 tar --no-mac-metadata --no-recursion -s "|^universal|${top}|" \
+( cd "${OUT_DIR}" && COPYFILE_DISABLE=1 tar --no-mac-metadata --no-recursion -s "|^arm64|${top}|" \
       --uid 0 --gid 0 --uname root --gname root -cf - -T "${work}/list" ) | gzip -n -9 > "${archive}"
 ( cd "${dist}" && shasum -a 256 "${top}.tar.gz" > "${top}.tar.gz.sha256" )
-cp "${uni}/BUILDINFO" "${dist}/BUILDINFO"
+cp "${pkg}/BUILDINFO" "${dist}/BUILDINFO"
 
-# --- sources ------------------------------------------------------------------
-# The corresponding source for the LGPL: every upstream archive and the libplacebo
-# clone as fetched, the mpv source as built, the patches (if any) and these scripts.
 stop="libmpv-${tag}-sources"
 src_tar="${work}/sources.tar"
 ( cd "${ROOT_DIR}" && COPYFILE_DISABLE=1 tar --no-mac-metadata -s "|^|${stop}/|" \
       --exclude='*.part' --exclude=.DS_Store -cf "${src_tar}" \
       sources $([ -d patches ] && echo patches) scripts versions.env LICENSE README.md )
-# The mpv source, as built (the fork's own commits included).
 mpv_copy="${work}/mpv-source"
 copy_mpv_tree "${mpv_copy}"
 ( cd "${mpv_copy}" && COPYFILE_DISABLE=1 tar --no-mac-metadata -s "|^\.|${stop}/mpv|" -rf "${src_tar}" . )
