@@ -1,7 +1,8 @@
 # videoplayer-ci
 
 This folder is not part of mpv. It lives in a fork of [mpv](https://github.com/mpv-player/mpv)
-whose `videoplayer/*` branches add a build of **libmpv for macOS** (universal: arm64 and x86_64)
+whose `videoplayer/*` branches add builds of **libmpv for macOS** (universal: arm64 and x86_64)
+and **libmpv for Windows** (x86_64, cross-compiled statically with `llvm-mingw`)
 for the [VideoPlayer](https://github.com/VladyslavSan/VideoPlayer) app.
 
 Each `videoplayer/<mpv version>` branch is an mpv release tag plus a few commits:
@@ -12,8 +13,7 @@ Each `videoplayer/<mpv version>` branch is an mpv release tag plus a few commits
   pinned upstream sources;
 - `.github/workflows/videoplayer-release.yml`, which builds, tests and publishes it.
 
-Everything outside this folder and that workflow file is mpv, under mpv's own licence. Windows is
-not built here.
+Everything outside this folder and that workflow file is mpv, under mpv's own licence.
 
 ## Releases
 
@@ -21,14 +21,16 @@ A release is made by pushing a tag `vp-v<mpv version>-<revision>`, for example `
 The workflow refuses a tag whose version is not the one in `MPV_VERSION` at the repository root.
 A push to a `videoplayer/*` branch runs the same build and tests and publishes nothing.
 
-A release has four files:
+A release has eight files:
 
 | File | What it is |
 |---|---|
 | `libmpv-<tag>-macos-universal.tar.gz` | One top folder with the dylibs (real files, no symlinks), `licenses/` and `BUILDINFO` |
 | `libmpv-<tag>-macos-universal.tar.gz.sha256` | Its SHA-256 |
-| `BUILDINFO` | Versions, SHA-256 of each dylib, the configure lines and every build gate |
-| `sources-<tag>.tar.gz` | The corresponding source: upstream archives, the libplacebo clone, the mpv source as built and these scripts |
+| `libmpv-<tag>-windows-x86_64.zip` | `libmpv-2.dll`, `LICENSE.LGPL`, `licenses/` and `BUILDINFO` at top level |
+| `libmpv-<tag>-windows-x86_64.zip.sha256` | Its SHA-256 |
+| `BUILDINFO` / `BUILDINFO-windows-x86_64` | Versions, SHA-256 of each binary, configure lines and build gates |
+| `sources-<tag>.tar.gz` / `sources-windows-<tag>.tar.gz` | The corresponding source for macOS / Windows (LGPL-2.1-or-later) |
 
 ## Licence
 
@@ -58,6 +60,12 @@ one and checks it.
 | uchardet | 0.0.8 | MPL-1.1 / GPL / LGPL (the LGPL option) |
 | libjpeg-turbo | 3.1.4.1 | IJG / BSD-3-Clause / zlib |
 | dav1d | 1.5.3 | BSD-2-Clause |
+| zlib (Windows) | 1.3.1 | zlib |
+| libiconv (Windows) | 1.18 | LGPL-2.1-or-later |
+| lcms2 (Windows) | 2.17 | MIT |
+| SPIRV-Cross (Windows) | vulkan-sdk-1.4.370.0 | Apache-2.0 / MIT |
+| shaderc (Windows) | v2026.5 | Apache-2.0 |
+| glslang / SPIRV-Tools / SPIRV-Headers (Windows) | shaderc v2026.5 DEPS | BSD / Apache-2.0 / MIT |
 
 ## Building locally
 

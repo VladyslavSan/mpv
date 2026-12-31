@@ -1,4 +1,5 @@
-# Builds, tests and publishes the macOS libmpv for VideoPlayer. See videoplayer-ci/README.md.
+# Builds, tests and publishes the macOS and Windows libmpv builds for
+# VideoPlayer. See videoplayer-ci/README.md.
 #
 #   push to videoplayer/**   build, verify, test. Publishes nothing.
 #   push of a vp-v* tag      the same, then publishes a release.
@@ -56,7 +57,7 @@ jobs:
             echo "publish=false" >> "$GITHUB_OUTPUT"
           fi
 
-  # Both slices are built on an arm64 runner; x86_64 is cross-compiled.
+  # Both macOS slices are built on an arm64 runner; x86_64 is cross-compiled.
   build:
     needs: meta
     runs-on: macos-26
@@ -142,7 +143,7 @@ jobs:
       - name: Summary
         run: |
           {
-            echo "### libmpv $TAG"
+            echo "### libmpv $TAG (macOS)"
             echo
             echo '```'
             cat "videoplayer-ci/out/dist/libmpv-$TAG-macos-universal.tar.gz.sha256"
@@ -159,7 +160,62 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # The only native x86_64 run of the libmpv itself. It is quick, so it runs before the slow app tests.
+  # Windows x86_64 cross-compiled statically from scratch on Linux with llvm-mingw UCRT.
+  build-windows:
+    needs: meta
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      TAG: ${{ needs.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake curl g++ git make nasm ninja-build patch pkg-config python3 python3-pip xz-utils
+          python3 -m pip install --break-system-packages --quiet meson
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: videoplayer-ci/sources
+          key: win-sources-${{ hashFiles('videoplayer-ci/versions.env') }}
+      - name: Build Windows libmpv
+        run: videoplayer-ci/scripts/win-build.sh x86_64
+      - name: Package Windows archive
+        run: |
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          videoplayer-ci/scripts/win-package.sh "$TAG"
+      - name: Verify Windows archive
+        run: videoplayer-ci/scripts/win-verify.sh "videoplayer-ci/out/dist/libmpv-$TAG-windows-x86_64.zip"
+      - name: Summary
+        run: |
+          {
+            echo "### libmpv $TAG (Windows x86_64)"
+            echo
+            echo '```'
+            cat "videoplayer-ci/out/dist/libmpv-$TAG-windows-x86_64.zip.sha256"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-windows
+          path: |
+            videoplayer-ci/out/dist/libmpv-${{ needs.meta.outputs.tag }}-windows-x86_64.zip
+            videoplayer-ci/out/dist/libmpv-${{ needs.meta.outputs.tag }}-windows-x86_64.zip.sha256
+            videoplayer-ci/out/dist/BUILDINFO-windows-x86_64
+            videoplayer-ci/out/dist/sources-windows-${{ needs.meta.outputs.tag }}.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+      - name: Logs of a failed build
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-logs-windows
+          path: videoplayer-ci/out/logs
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # The only native x86_64 run of the macOS libmpv itself.
   smoke-intel:
     needs: [meta, package]
     runs-on: macos-26-intel
@@ -179,7 +235,32 @@ jobs:
           tar -xzf "dist/libmpv-$TAG-macos-universal.tar.gz" -C unpacked
           videoplayer-ci/scripts/smoke.sh "unpacked/libmpv-$TAG-macos-universal" x86_64
 
-  # The VideoPlayer test suite against the packaged libmpv, natively on both architectures.
+  # Native MSVC smoke test of the cross-built Windows libmpv-2.dll.
+  smoke-windows:
+    needs: [meta, build-windows]
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      TAG: ${{ needs.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-windows
+          path: dist
+      - name: Unpack Windows libmpv
+        shell: pwsh
+        run: Expand-Archive -Path "dist/libmpv-$env:TAG-windows-x86_64.zip" -DestinationPath unpacked
+      - name: MSVC smoke test
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -property installationPath
+          Import-Module (Join-Path $vsPath "Common7\Tools\Microsoft.VisualStudio.DevShell.dll")
+          Enter-VsDevShell -VsInstallPath $vsPath -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64"
+          & videoplayer-ci/scripts/win-smoke.ps1 -DllDir unpacked -MpvIncludeDir include -Network soft
+
+  # The VideoPlayer test suite against the packaged macOS libmpv, natively on both architectures.
   videoplayer-tests:
     needs: [meta, package]
     runs-on: ${{ matrix.os }}
@@ -209,7 +290,6 @@ jobs:
         run: |
           mkdir unpacked
           tar -xzf "dist/libmpv-$TAG-macos-universal.tar.gz" -C unpacked
-      # The `toolchain` input is required when the action is pinned to a commit. This commit is the `stable` branch of 2026-11-15.
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
@@ -217,15 +297,9 @@ jobs:
         with:
           workspaces: videoplayer-app
       - name: Metal compiler
-        # GPUI compiles its shaders with Xcode's Metal compiler, which newer
-        # Xcode versions download separately.
         run: xcrun -sdk macosx metal --version || xcodebuild -downloadComponent MetalToolchain
-      # Only the test-clip generator. Nothing links it, and it is installed in this job only.
       - name: ffmpeg (test clips)
         run: brew install ffmpeg
-      # Fails on a failed test and on any "skipped:" line: without ffmpeg the thumbnail and
-      # preview tests return early and pass without running. Serial, because the two demo-server
-      # tests share one demo account and one's logout ends the other's session.
       - name: VideoPlayer tests
         env:
           TEST_ARGS: --test-threads=1
@@ -239,11 +313,81 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # The VideoPlayer test suite against the packaged Windows libmpv-2.dll.
+  videoplayer-tests-windows:
+    needs: [meta, build-windows]
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      TAG: ${{ needs.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: VladyslavSan/VideoPlayer
+          ref: ${{ vars.VIDEOPLAYER_REF || 'master' }}
+          path: videoplayer-app
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-windows
+          path: dist
+      - name: Unpack Windows libmpv and build mpv.lib
+        shell: pwsh
+        run: |
+          Expand-Archive -Path "dist/libmpv-$env:TAG-windows-x86_64.zip" -DestinationPath unpacked
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -property installationPath
+          Import-Module (Join-Path $vsPath "Common7\Tools\Microsoft.VisualStudio.DevShell.dll")
+          Enter-VsDevShell -VsInstallPath $vsPath -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64"
+          $dll = (Resolve-Path "unpacked/libmpv-2.dll").Path
+          $exports = dumpbin.exe /nologo /exports $dll
+          $lines = @("LIBRARY libmpv-2.dll", "EXPORTS")
+          foreach ($line in $exports) {
+              if ($line -match '^\s+\d+\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+(mpv_\w+)') {
+                  $lines += $Matches[1]
+              }
+          }
+          Set-Content -Path "unpacked/mpv.def" -Value $lines -Encoding ASCII
+          lib.exe /nologo /machine:x64 /def:unpacked/mpv.def /out:unpacked/mpv.lib
+          Remove-Item unpacked/mpv.def, unpacked/mpv.exp -ErrorAction SilentlyContinue
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: videoplayer-app
+      - name: ffmpeg (test clips)
+        shell: bash
+        run: |
+          choco install ffmpeg -y --no-progress
+          encoders=$(ffmpeg -hide_banner -encoders)
+          for encoder in libx264 aac; do
+            grep -qw "$encoder" <<<"$encoders" || { echo "ffmpeg has no $encoder encoder"; exit 1; }
+          done
+      - name: VideoPlayer tests (Windows)
+        shell: bash
+        run: |
+          set -euo pipefail
+          dll_dir="$(cd unpacked && pwd -W)"
+          cd videoplayer-app
+          MPV_LIB_DIR="$dll_dir" cargo test --release -- --show-output --test-threads=1 2>&1 | tee ../test-windows.log
+          if grep -n 'skipped: ' ../test-windows.log; then
+            echo "a test was skipped"
+            exit 1
+          fi
+      - name: Test log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: videoplayer-tests-windows
+          path: test-windows.log
+          retention-days: 7
+          if-no-files-found: ignore
+
   # Draft first, then publish, so a release never shows up half-filled. No --clobber: if the
   # release already exists the job fails and nothing is replaced.
   publish:
     if: needs.meta.outputs.publish == 'true'
-    needs: [meta, package, smoke-intel, videoplayer-tests]
+    needs: [meta, package, smoke-intel, videoplayer-tests, build-windows, smoke-windows, videoplayer-tests-windows]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -257,22 +401,30 @@ jobs:
         with:
           name: dist
           path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-windows
+          path: dist
       - name: Check the files and write the notes
         run: |
           set -euo pipefail
           cd dist
           sha256sum -c "libmpv-$TAG-macos-universal.tar.gz.sha256"
+          sha256sum -c "libmpv-$TAG-windows-x86_64.zip.sha256"
           {
-            echo "libmpv for macOS (universal: arm64 and x86_64), built from this repository at the tagged commit."
+            echo "libmpv for macOS (universal: arm64 and x86_64) and Windows (x86_64), built from this repository at the tagged commit."
             echo
-            echo "- \`libmpv-$TAG-macos-universal.tar.gz\`: the dylibs, \`licenses/\` and \`BUILDINFO\`"
-            echo "- \`sources-$TAG.tar.gz\`: the corresponding source (LGPL-2.1-or-later)"
-            echo "- \`BUILDINFO\`: versions, configure lines and build gates"
+            echo "- \`libmpv-$TAG-macos-universal.tar.gz\`: macOS universal dylibs, \`licenses/\` and \`BUILDINFO\`"
+            echo "- \`libmpv-$TAG-windows-x86_64.zip\`: Windows \`libmpv-2.dll\`, \`LICENSE.LGPL\`, \`licenses/\` and \`BUILDINFO\`"
+            echo "- \`sources-$TAG.tar.gz\`: macOS corresponding source (LGPL-2.1-or-later)"
+            echo "- \`sources-windows-$TAG.tar.gz\`: Windows corresponding source (LGPL-2.1-or-later)"
+            echo "- \`BUILDINFO\` / \`BUILDINFO-windows-x86_64\`: versions, configure lines and build gates"
             echo
-            echo "SHA-256 of the archive:"
+            echo "SHA-256 checksums:"
             echo
             echo '```'
             cat "libmpv-$TAG-macos-universal.tar.gz.sha256"
+            cat "libmpv-$TAG-windows-x86_64.zip.sha256"
             echo '```'
           } > ../notes.md
       - name: Create the draft release
@@ -282,7 +434,11 @@ jobs:
             --title "$TAG" --notes-file notes.md \
             "dist/libmpv-$TAG-macos-universal.tar.gz" \
             "dist/libmpv-$TAG-macos-universal.tar.gz.sha256" \
+            "dist/libmpv-$TAG-windows-x86_64.zip" \
+            "dist/libmpv-$TAG-windows-x86_64.zip.sha256" \
             dist/BUILDINFO \
-            "dist/sources-$TAG.tar.gz"
+            dist/BUILDINFO-windows-x86_64 \
+            "dist/sources-$TAG.tar.gz" \
+            "dist/sources-windows-$TAG.tar.gz"
       - name: Publish it
         run: gh release edit "$TAG" --repo "$REPO" --draft=false
