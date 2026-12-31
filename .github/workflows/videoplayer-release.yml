@@ -58,7 +58,7 @@ jobs:
   macos-build-arm:
     needs: meta
     runs-on: xcode-27
-    timeout-minutes: 90
+    timeout-minutes: 120
     outputs:
       tag: ${{ needs.meta.outputs.tag }}
       publish: ${{ needs.meta.outputs.publish }}
@@ -110,6 +110,35 @@ jobs:
             videoplayer-ci/out/dist/sources-${{ needs.meta.outputs.tag }}.tar.gz
           if-no-files-found: error
           retention-days: 14
+      - name: Clean build tree
+        run: rm -rf videoplayer-ci/out/build videoplayer-ci/out/install videoplayer-ci/out/stage
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: VladyslavSan/VideoPlayer
+          ref: ${{ vars.VIDEOPLAYER_REF || 'master' }}
+          path: videoplayer-app
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: videoplayer-app
+      - name: Metal compiler
+        run: xcrun -sdk macosx metal --version || xcodebuild -downloadComponent MetalToolchain
+      - name: ffmpeg (test clips)
+        run: brew install ffmpeg
+      - name: VideoPlayer tests
+        env:
+          TEST_ARGS: --test-threads=1
+        run: videoplayer-ci/scripts/test-videoplayer.sh "unpacked/libmpv-$TAG-macos-arm64" videoplayer-app
+      - name: Test log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: videoplayer-tests-macos-arm64
+          path: videoplayer-ci/out/test-videoplayer.log
+          retention-days: 7
+          if-no-files-found: ignore
       - name: Logs of a failed build
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -172,53 +201,6 @@ jobs:
         with:
           name: build-logs-windows-x64
           path: videoplayer-ci/out/logs
-          retention-days: 7
-          if-no-files-found: ignore
-
-  macos-tests-arm:
-    needs: macos-build-arm
-    runs-on: xcode-27
-    timeout-minutes: 60
-    outputs:
-      tag: ${{ needs.macos-build-arm.outputs.tag }}
-      publish: ${{ needs.macos-build-arm.outputs.publish }}
-    env:
-      TAG: ${{ needs.macos-build-arm.outputs.tag }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: VladyslavSan/VideoPlayer
-          ref: ${{ vars.VIDEOPLAYER_REF || 'master' }}
-          path: videoplayer-app
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: dist-macos
-          path: dist
-      - name: Unpack libmpv
-        run: |
-          mkdir unpacked
-          tar -xzf "dist/libmpv-$TAG-macos-arm64.tar.gz" -C unpacked
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: videoplayer-app
-      - name: Metal compiler
-        run: xcrun -sdk macosx metal --version || xcodebuild -downloadComponent MetalToolchain
-      - name: ffmpeg (test clips)
-        run: brew install ffmpeg
-      - name: VideoPlayer tests
-        env:
-          TEST_ARGS: --test-threads=1
-        run: videoplayer-ci/scripts/test-videoplayer.sh "unpacked/libmpv-$TAG-macos-arm64" videoplayer-app
-      - name: Test log
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: videoplayer-tests-macos-arm64
-          path: videoplayer-ci/out/test-videoplayer.log
           retention-days: 7
           if-no-files-found: ignore
 
@@ -316,14 +298,14 @@ jobs:
           if-no-files-found: ignore
 
   publish:
-    if: needs.macos-tests-arm.outputs.publish == 'true'
-    needs: [macos-tests-arm, windows-smoke-x64, windows-tests-x64]
+    if: needs.macos-build-arm.outputs.publish == 'true'
+    needs: [macos-build-arm, windows-smoke-x64, windows-tests-x64]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write
     env:
-      TAG: ${{ needs.macos-tests-arm.outputs.tag }}
+      TAG: ${{ needs.macos-build-arm.outputs.tag }}
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
     steps:
