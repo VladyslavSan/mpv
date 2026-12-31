@@ -190,12 +190,13 @@ static void check_lua(void) {
     if (!h) { fail(name, "player did not start"); return; }
     const char *cmd[] = {"load-script", script, NULL};
     int rc = mpv_command(h, cmd);
+    // Read as a node: the string form of a user-data string is quoted.
     char found[64] = "";
     for (int i = 0; i < 30 && !found[0]; i++) {
-        char *v = mpv_get_property_string(h, "user-data/probe");
-        if (v) {
-            snprintf(found, sizeof found, "%s", v);
-            mpv_free(v);
+        mpv_node node;
+        if (mpv_get_property(h, "user-data/probe", MPV_FORMAT_NODE, &node) >= 0) {
+            if (node.format == MPV_FORMAT_STRING) snprintf(found, sizeof found, "%s", node.u.string);
+            mpv_free_node_contents(&node);
         }
         if (!found[0]) mpv_wait_event(h, 0.1);
     }
