@@ -57,7 +57,7 @@ jobs:
 
   macos-build-arm:
     needs: meta
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 90
     outputs:
       tag: ${{ needs.meta.outputs.tag }}
@@ -177,7 +177,7 @@ jobs:
 
   macos-tests-arm:
     needs: macos-build-arm
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 60
     outputs:
       tag: ${{ needs.macos-build-arm.outputs.tag }}
