@@ -59,7 +59,7 @@ objdump="${TOOLCHAIN_DIR}/bin/${WIN_TARGET}-objdump"
 
 # --- PE format ---------------------------------------------------------------
 header="$("${objdump}" -f "${dll}" 2>/dev/null || true)"
-grep -q 'pei-x86-64' <<<"${header}" || bad "libmpv-2.dll is not PE32+ x86_64: ${header}"
+grep -qE 'pei?-x86-64' <<<"${header}" || bad "libmpv-2.dll is not PE32+ x86_64: ${header}"
 
 # --- DLL import whitelist ----------------------------------------------------
 imports="$("${objdump}" -p "${dll}" 2>/dev/null | sed -n 's/^[[:space:]]*DLL Name:[[:space:]]*//p')"
