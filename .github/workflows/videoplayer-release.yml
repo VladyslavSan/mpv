@@ -11,6 +11,7 @@ on:
   push:
     branches: ['videoplayer/**']
     tags: ['vp-v*']
+  workflow_dispatch:
 
 permissions:
   contents: read
